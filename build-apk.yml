@@ -65,14 +65,23 @@ jobs:
           PUBLISH: ${{ inputs.publish || vars.GLIPSFLOW_PUBLISH == 'true' }}
         run: |
           set -euo pipefail
+          gradle --no-daemon -p "$PROJECT_DIR" :app:assembleRelease
+          cp "$PROJECT_DIR/app/build/outputs/apk/release/GlipsFlow.apk" unsigned.apk
           if [[ "$PUBLISH" == true ]]; then
             test "$GITHUB_REF" = refs/heads/main
-            gradle --no-daemon -p "$PROJECT_DIR" :app:assembleRelease
-            cp "$PROJECT_DIR/app/build/outputs/apk/release/GlipsFlow.apk" unsigned.apk
           else
             gradle --no-daemon -p "$PROJECT_DIR" :app:assembleDebug
             cp "$PROJECT_DIR/app/build/outputs/apk/debug/GlipsFlow.apk" GlipsFlow.apk
           fi
+
+      - name: Save unsigned release for offline signing
+        if: ${{ !inputs.publish && vars.GLIPSFLOW_PUBLISH != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlipsFlow-unsigned
+          path: unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Sign release and generate update metadata
         if: inputs.publish || vars.GLIPSFLOW_PUBLISH == 'true'
@@ -87,7 +96,8 @@ jobs:
           printf '%s' "$STORE" | base64 --decode > "$RUNNER_TEMP/glipsflow.p12"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/glipsflow.p12" --ks-pass env:PASS --key-pass env:PASS --out GlipsFlow.apk unsigned.apk
-          "$tools/apksigner" verify GlipsFlow.apk
+          "$tools/apksigner" verify --print-certs GlipsFlow.apk > signing-certificate.txt
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: 3aea6429e946e4900eee05513b6674ab17b80a2ac31d4234632fa07f5a792a86' signing-certificate.txt
           code=$("$tools/aapt" dump badging GlipsFlow.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
           [[ "$code" =~ ^[0-9]+$ ]]
           sha=$(sha256sum GlipsFlow.apk | cut -d' ' -f1)
